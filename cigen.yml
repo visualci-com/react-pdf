@@ -1,0 +1,59 @@
+# VisualCI case study fork: renders the documents in visualci/ with this
+# commit's react-pdf and compares the PDFs with VisualCI.
+# Generated workflow: .github/workflows/visualci.yml (run `cigen generate`).
+provider: github
+
+# cigen's main branch isn't released yet, so the jobs take the cigen they
+# hash with from a build of that commit.
+cigen_install:
+  job: build_cigen
+
+input_groups:
+  react_pdf: ['packages/**', '/package.json', '/yarn.lock', '/babel.config.js', '/lerna.json']
+
+workflows:
+  visualci:
+    github:
+      on:
+        push:
+          branches: ['replay/*-base']
+        pull_request: {}
+    jobs:
+      build_cigen:
+        steps:
+          - run:
+              name: Build cigen from main (b744042)
+              command: |
+                sudo apt-get update -q && sudo apt-get install -y -q protobuf-compiler
+                cargo install --locked --git https://github.com/DocSpring/cigen --rev b744042 cigen --root out-root
+                mkdir -p out && cp out-root/bin/cigen* out/
+          - uses: actions/upload-artifact@v4
+            with:
+              name: cigen-bin
+              path: out
+      documents:
+        modules:
+          - node: { package_manager: yarn }
+        inputs: ['@react_pdf', 'visualci/**']
+        env:
+          HUSKY: '0'
+          VISUALCI_TOKEN: ${{ secrets.VISUALCI_TOKEN }}
+        steps:
+          - run:
+              name: Build react-pdf
+              command: yarn build
+          - run:
+              name: Render documents
+              command: node visualci/render.mjs visualci-out
+          - name: Compare with VisualCI
+            uses: DocSpring/visualci/clients/github-action@v0.2.24
+            if: always() && env.VISUALCI_TOKEN != ''
+            with:
+              token: ${{ secrets.VISUALCI_TOKEN }}
+              upload: visualci-out
+          - name: Keep the PDFs
+            uses: actions/upload-artifact@v4
+            if: always()
+            with:
+              name: documents
+              path: visualci-out
